@@ -1,0 +1,152 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+node_modules/
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# Test files and debugging scripts
+test-*.js
+debug-*.js
+*-test.js
+*-debug.js
+test_*.js
+debug_*.js
+monitor-*.js
+check-*.js
+inspect-*.js
+
+# Specific test files for this project
+test-blockchain-integration.js
+test-complete-flow.js
+test-contract.js
+test-poker-engine.js
+test-room-creation-fix.js
+test-room-creation.js
+test-socket-fix.js
+test-winner-payout.js
+test-improved-poker-ui.js
+test-ui-buttons.js
+debug-room-creation-flow.js
+debug-transaction.js
+debug-poker-gameplay.js
+monitor-socket-events.js
+check-ports.js
+inspect-sui-objects.js
+
+# Documentation files (keep main README but ignore generated docs)
+COMPLETE_FIX_SUMMARY.md
+ROOM_CREATION_FIX_SUMMARY.md
+POKER_GAMEPLAY_FIXED_COMPLETE.md
+POKER_GAMEPLAY_FINAL_FIX.md
+*_FIX_SUMMARY.md
+*_COMPLETE.md
+
+# Sui Move build artifacts
+contracts/build/
+Move.lock
+
+# Database files
+*.sqlite
+*.sqlite3
+*.db
+database.sqlite
+
+# Backup files
+*.bak
+*.backup
+*.old
+*.orig
+
+# Temporary files
+*.tmp
+*.temp
+temp/
+tmp/
+
+# Local development scripts
+start-dev.js
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Logs
+logs/
+*.log
+error.log
+access.log
+
+# Runtime data
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# Package manager lock files (optional - uncomment if you want to ignore them)
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE_BIN/
+
+# Local history
+.history/
+
+# Turbo
+.turbo
