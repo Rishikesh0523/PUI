@@ -147,3 +147,141 @@ export function useBlockchainPoker() {
       
       console.log('Joining room with:', { roomObjectId, buyInMist });
       
+      const transaction = pokerTx.joinRoom(roomObjectId, buyInMist);
+      
+      const result = await executeTransaction(
+        transaction,
+        `Joining room with ${formatSui(buyInMist)} SUI`
+      );
+
+      const events = pokerTx.parseEvents(result);
+      
+      toast.success('Successfully joined room!');
+      
+      return {
+        events,
+        transactionDigest: (result as any).digest,
+      };
+      
+    } catch (error: any) {
+      const message = error.message || 'Failed to join room';
+      toast.error(message);
+      throw error;
+    }
+  };
+
+  const startBlockchainGame = async (roomObjectId: string) => {
+    try {
+      const transaction = pokerTx.startGame(roomObjectId);
+      
+      const result = await executeTransaction(
+        transaction,
+        'Starting poker game'
+      );
+
+      const events = pokerTx.parseEvents(result);
+      
+      toast.success('Game started!');
+      
+      return {
+        events,
+        transactionDigest: (result as any).digest,
+      };
+      
+    } catch (error: any) {
+      const message = error.message || 'Failed to start game';
+      toast.error(message);
+      throw error;
+    }
+  };
+
+  const withdrawWinnings = async (roomObjectId: string, amount: number) => {
+    try {
+      const amountMist = amount.toString();
+      
+      const transaction = pokerTx.withdrawWinnings(roomObjectId, amountMist);
+      
+      const result = await executeTransaction(
+        transaction,
+        `Withdrawing ${formatSui(amountMist)} SUI winnings`
+      );
+
+      toast.success('Winnings withdrawn!');
+      
+      return {
+        transactionDigest: (result as any).digest,
+      };
+      
+    } catch (error: any) {
+      const message = error.message || 'Failed to withdraw winnings';
+      toast.error(message);
+      throw error;
+    }
+  };
+
+  const distributeWinnings = async (
+    roomObjectId: string, 
+    winners: Array<{ address: string; amount: number }>
+  ) => {
+    try {
+      const winnerAddresses = winners.map(w => w.address);
+      const winnerAmounts = winners.map(w => pokerTx.suiToMist(w.amount));
+
+      const transaction = pokerTx.distributeWinnings(roomObjectId, winnerAddresses, winnerAmounts);
+      
+      const result = await executeTransaction(
+        transaction,
+        `Distributing winnings to ${winners.length} winner(s)`
+      );
+
+      const events = pokerTx.parseEvents(result);
+      
+      toast.success('Winnings distributed successfully!');
+      
+      return {
+        events,
+        transactionDigest: (result as any).digest,
+      };
+      
+    } catch (error: any) {
+      const message = error.message || 'Failed to distribute winnings';
+      toast.error(message);
+      throw error;
+    }
+  };
+
+  const emergencyWithdraw = async (roomObjectId: string) => {
+    try {
+      const transaction = pokerTx.emergencyWithdraw(roomObjectId);
+      
+      const result = await executeTransaction(
+        transaction,
+        'Emergency withdrawal from room'
+      );
+
+      toast.success('Emergency withdrawal successful!');
+      
+      return {
+        transactionDigest: (result as any).digest,
+      };
+      
+    } catch (error: any) {
+      const message = error.message || 'Failed to emergency withdraw';
+      toast.error(message);
+      throw error;
+    }
+  };
+
+  return {
+    isTransacting,
+    createBlockchainRoom,
+    joinBlockchainRoom,
+    startBlockchainGame,
+    withdrawWinnings,
+    distributeWinnings,
+    emergencyWithdraw,
+    // Utility functions
+    suiToMist: (sui: number) => (sui * 1000000000),
+    mistToSui: (mist: number) => mist / 1000000000,
+  };
+}
