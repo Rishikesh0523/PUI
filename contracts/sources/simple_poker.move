@@ -111,3 +111,69 @@ module sui_poker::simple_poker {
         });
     }
 
+    // Distribute winnings to winners
+    public entry fun distribute_winnings(
+        room: &mut GameRoom,
+        winners: vector<address>,
+        amounts: vector<u64>,
+        ctx: &mut TxContext
+    ) {
+        assert!(tx_context::sender(ctx) == room.creator, EUnauthorized);
+        assert!(vector::length(&winners) == vector::length(&amounts), EInvalidBuyIn);
+        
+        let mut total_amount = 0u64;
+        let mut i = 0;
+        while (i < vector::length(&amounts)) {
+            total_amount = total_amount + *vector::borrow(&amounts, i);
+            i = i + 1;
+        };
+        
+        assert!(total_amount <= balance::value(&room.pot), EInsufficientBalance);
+
+        i = 0;
+        while (i < vector::length(&winners)) {
+            let winner = *vector::borrow(&winners, i);
+            let amount = *vector::borrow(&amounts, i);
+            
+            if (amount > 0) {
+                let winnings = coin::take(&mut room.pot, amount, ctx);
+                transfer::public_transfer(winnings, winner);
+                
+                event::emit(WinningsDistributed {
+                    room_code: room.room_code,
+                    winner,
+                    amount,
+                });
+            };
+            
+            i = i + 1;
+        };
+    }
+
+    // Emergency withdrawal by room creator
+    public entry fun emergency_withdraw(
+        room: &mut GameRoom,
+        ctx: &mut TxContext
+    ) {
+        assert!(tx_context::sender(ctx) == room.creator, EUnauthorized);
+        
+        let total_amount = balance::value(&room.pot);
+        if (total_amount > 0) {
+            let winnings = coin::take(&mut room.pot, total_amount, ctx);
+            transfer::public_transfer(winnings, tx_context::sender(ctx));
+        };
+    }
+
+    // View functions
+    public fun get_pot_amount(room: &GameRoom): u64 {
+        balance::value(&room.pot)
+    }
+
+    public fun get_player_count(room: &GameRoom): u8 {
+        room.player_count
+    }
+
+    public fun is_game_active(room: &GameRoom): bool {
+        room.is_active
+    }
+}
