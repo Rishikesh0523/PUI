@@ -161,3 +161,165 @@ export function GameServiceProvider({ children }: { children: ReactNode }) {
       setIsInRoom(true);
     });
 
+    // Broadcast to everyone else in the room when a new player joins.
+    newSocket.on('player_joined', (data) => {
+      if (data.gameState) setGameState(data.gameState);
+      newSocket.emit('get_rooms');
+    });
+
+    newSocket.on('room_updated', (data) => {
+      if (data.room) setCurrentRoom(data.room);
+    });
+
+    newSocket.on('game_started', (data) => {
+      toast.success('Game started!');
+      setWinnerIds([]);
+      setGameState(data.gameState);
+      setCurrentRoom((prev) => (prev ? { ...prev, gameState: data.gameState } : prev));
+    });
+
+    const syncGameState = (data: any) => {
+      setGameState(data.gameState);
+      setCurrentRoom((prev) => (prev ? { ...prev, gameState: data.gameState } : prev));
+    };
+
+    newSocket.on('player_action', syncGameState);
+    newSocket.on('game_state_updated', syncGameState);
+
+    newSocket.on('new_round_started', (data) => {
+      setWinnerIds([]);
+      syncGameState(data);
+    });
+
+    newSocket.on('game_finished', (data) => {
+      setWinnerIds(data.winners || []);
+      if (data.gameState) syncGameState(data);
+    });
+
+    newSocket.on('error', (data) => {
+      toast.error(data?.message || 'An error occurred', { id: 'game-error' });
+    });
+
+    setSocket(newSocket);
+
+    return () => {
+      newSocket.close();
+    };
+  }, []);
+
+  const getRooms = useCallback(() => {
+    socket?.emit('get_rooms');
+  }, [socket]);
+
+  // Resolve once the socket is connected, or reject after a timeout.
+  const waitForConnection = useCallback(
+    (activeSocket: Socket) =>
+      new Promise<void>((resolve, reject) => {
+        if (activeSocket.connected) {
+          resolve();
+          return;
+        }
+        const timeout = setTimeout(() => reject(new Error('Connection timeout')), 5000);
+        activeSocket.once('connect', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+      }),
+    []
+  );
+
+  const createRoom = useCallback(
+    (roomData: CreateRoomPayload) => {
+      if (!socket) {
+        toast.error('Not connected to the game server. Please refresh and try again.');
+        return;
+      }
+      waitForConnection(socket)
+        .then(() => socket.emit('create_room', roomData))
+        .catch(() => toast.error('Failed to reach the game server. Please refresh and try again.'));
+    },
+    [socket, waitForConnection]
+  );
+
+  const joinRoom = useCallback(
+    async (roomCode: string, playerData: { walletAddress: string; displayName: string }) => {
+      if (!socket) {
+        toast.error('Not connected to the game server. Please refresh the page.');
+        return;
+      }
+      try {
+        await waitForConnection(socket);
+        socket.emit('join_room', { roomCode, playerData });
+        setIsInRoom(true);
+      } catch {
+        toast.error('Failed to reach the game server. Please try again.');
+      }
+    },
+    [socket, waitForConnection]
+  );
+
+  const leaveRoom = useCallback(
+    (roomCode: string) => {
+      socket?.emit('leave_room', { roomCode });
+      setCurrentRoom(null);
+      setGameState(null);
+      setIsInRoom(false);
+      setMyPlayerId(null);
+      setWinnerIds([]);
+    },
+    [socket]
+  );
+
+  const startGame = useCallback(
+    (roomCode: string) => {
+      socket?.emit('start_game', { roomCode });
+    },
+    [socket]
+  );
+
+  const startNewRound = useCallback(
+    (roomCode: string) => {
+      socket?.emit('start_new_round', { roomCode });
+    },
+    [socket]
+  );
+
+  const playerAction = useCallback(
+    (
+      roomCode: string,
+      action: { type: 'fold' | 'call' | 'raise' | 'check' | 'bet' | 'all-in'; amount?: number }
+    ) => {
+      // The backend reads `amount` at the top level, so flatten it here.
+      socket?.emit('player_action', { roomCode, action: action.type, amount: action.amount });
+    },
+    [socket]
+  );
+
+  const value: GameServiceValue = {
+    socket,
+    isConnected,
+    rooms,
+    currentRoom,
+    gameState,
+    isInRoom,
+    myPlayerId,
+    winnerIds,
+    getRooms,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    startGame,
+    startNewRound,
+    playerAction,
+  };
+
+  return createElement(GameServiceContext.Provider, { value }, children);
+}
+
+export function useGameService(): GameServiceValue {
+  const context = useContext(GameServiceContext);
+  if (!context) {
+    throw new Error('useGameService must be used within a GameServiceProvider');
+  }
+  return context;
+}
