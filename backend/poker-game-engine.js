@@ -473,3 +473,138 @@ class PokerGameEngine {
     })));
   }
 
+  processPlayerAction(playerId, action, amount = 0) {
+    console.log('🎯 processPlayerAction called with:', { playerId, action, amount });
+    
+    const player = this.gameState.players.find(p => p.id === playerId);
+    if (!player) {
+      console.error('❌ Player not found:', playerId);
+      throw new Error('Player not found');
+    }
+
+    console.log('🎯 Found player:', player.displayName, 'hasActed:', player.hasActed);
+
+    if (this.gameState.players[this.gameState.activePlayerIndex].id !== playerId) {
+      console.error('❌ Not player\'s turn. Active:', this.gameState.players[this.gameState.activePlayerIndex].displayName, 'Requesting:', player.displayName);
+      throw new Error('Not player\'s turn');
+    }
+
+    if (player.isFolded || player.isAllIn) {
+      console.error('❌ Player cannot act - folded:', player.isFolded, 'allIn:', player.isAllIn);
+      throw new Error('Player cannot act');
+    }
+
+    console.log('🎯 Executing player action...');
+    this.executePlayerAction(player, action, amount);
+    console.log('🎯 Player action executed. hasActed now:', player.hasActed);
+
+    console.log('🔍 Checking if betting round is complete...');
+    if (this.isBettingRoundComplete()) {
+      console.log('✅ Betting round complete, advancing to next phase');
+      this.advanceToNextPhase();
+    } else {
+      console.log('⏭️ Moving to next player');
+      this.gameState.activePlayerIndex = this.getNextActivePlayerIndex(this.gameState.activePlayerIndex);
+    }
+
+    console.log('🔍 Final game state before return:');
+    console.log('   Players hasActed:', this.gameState.players.map(p => ({
+      name: p.displayName,
+      hasActed: p.hasActed,
+      currentBet: p.currentBet
+    })));
+    console.log('   Phase:', this.gameState.phase);
+
+    return { ...this.gameState };
+  }
+
+  isBettingRoundComplete() {
+    const activePlayers = this.getActivePlayers();
+    
+    console.log('🔍 Checking if betting round is complete...');
+    console.log('   Active players:', activePlayers.length);
+    
+    if (activePlayers.length <= 1) {
+      console.log('   ✅ Round complete: only 1 or fewer active players');
+      return true;
+    }
+
+    const roundComplete = activePlayers.every(player => {
+      const hasActed = player.hasActed;
+      const isAllIn = player.isAllIn;
+      const betMatches = player.currentBet === this.gameState.currentBet;
+      
+      console.log(`   ${player.displayName}: hasActed=${hasActed}, isAllIn=${isAllIn}, currentBet=${player.currentBet}, gameBet=${this.gameState.currentBet}, betMatches=${betMatches}`);
+      
+      return hasActed && (isAllIn || betMatches);
+    });
+    
+    console.log('   ✅ Round complete:', roundComplete);
+    return roundComplete;
+  }
+
+  advanceToNextPhase() {
+    const inHand = this.getActivePlayers();
+
+    // Everyone else folded — the last player standing wins immediately.
+    if (inHand.length <= 1) {
+      this.gameState.phase = 'finished';
+      this.awardPot(inHand);
+      return;
+    }
+
+    // Clear the betting state for the new street.
+    this.resetPlayerActions();
+    this.gameState.currentBet = 0;
+    this.gameState.players.forEach(p => {
+      if (p.isActive && !p.isFolded) {
+        p.currentBet = 0;
+      }
+    });
+
+    switch (this.gameState.phase) {
+      case 'pre-flop':
+        this.gameState.phase = 'flop';
+        this.dealFlop();
+        break;
+      case 'flop':
+        this.gameState.phase = 'turn';
+        this.dealTurn();
+        break;
+      case 'turn':
+        this.gameState.phase = 'river';
+        this.dealRiver();
+        break;
+      case 'river':
+        this.gameState.phase = 'showdown';
+        this.showdown();
+        return;
+    }
+
+    // If at most one player can still act (everyone else is all-in), there is
+    // no more betting to do — deal the remaining streets straight to showdown.
+    if (this.getPlayersAbleToAct().length < 2) {
+      this.advanceToNextPhase();
+      return;
+    }
+
+    this.gameState.activePlayerIndex = this.getNextActivePlayerIndex(this.gameState.dealerPosition);
+  }
+
+  dealFlop() {
+    this.burnCard();
+    for (let i = 0; i < 3; i++) {
+      this.gameState.communityCards.push(this.dealCard());
+    }
+  }
+
+  dealTurn() {
+    this.burnCard();
+    this.gameState.communityCards.push(this.dealCard());
+  }
+
+  dealRiver() {
+    this.burnCard();
+    this.gameState.communityCards.push(this.dealCard());
+  }
+
