@@ -608,3 +608,189 @@ class PokerGameEngine {
     this.gameState.communityCards.push(this.dealCard());
   }
 
+  showdown() {
+    this.awardSidePots();
+    this.gameState.phase = 'finished';
+  }
+
+  /**
+   * Split the pot into a main pot plus side pots based on how much each player
+   * contributed this hand. Required whenever players are all-in for different
+   * amounts: a short-stacked all-in player can only win the chips they could
+   * match from each opponent.
+   *
+   * @returns {Array<{ amount: number, eligiblePlayers: string[] }>}
+   */
+  calculateSidePots() {
+    const contributors = this.gameState.players.filter(p => (p.totalContributed || 0) > 0);
+    if (contributors.length === 0) return [];
+
+    // Distinct contribution amounts, ascending — each marks a pot boundary.
+    const levels = [...new Set(contributors.map(p => p.totalContributed))].sort((a, b) => a - b);
+
+    const pots = [];
+    let prev = 0;
+    for (const level of levels) {
+      const layer = level - prev;
+      prev = level;
+      if (layer <= 0) continue;
+
+      const atThisLevel = contributors.filter(p => p.totalContributed >= level);
+      const amount = layer * atThisLevel.length;
+      const eligiblePlayers = atThisLevel.filter(p => !p.isFolded).map(p => p.id);
+
+      if (eligiblePlayers.length === 0) {
+        // Only folded players reached this layer (an uncalled bet). Roll it
+        // back into the previous pot so no chips are lost.
+        if (pots.length > 0) pots[pots.length - 1].amount += amount;
+        continue;
+      }
+      pots.push({ amount, eligiblePlayers });
+    }
+
+    // Merge adjacent pots that share the same eligible set (tidier display).
+    const merged = [];
+    for (const pot of pots) {
+      const last = merged[merged.length - 1];
+      const sameEligibles =
+        last &&
+        last.eligiblePlayers.length === pot.eligiblePlayers.length &&
+        last.eligiblePlayers.every((id, i) => id === pot.eligiblePlayers[i]);
+      if (sameEligibles) last.amount += pot.amount;
+      else merged.push({ ...pot });
+    }
+    return merged;
+  }
+
+  awardSidePots() {
+    const pots = this.calculateSidePots();
+    this.gameState.sidePots = pots.map(p => ({ amount: p.amount, eligiblePlayers: [...p.eligiblePlayers] }));
+
+    // Evaluate each contender's best hand once.
+    const handById = new Map();
+    for (const p of this.getActivePlayers()) {
+      handById.set(p.id, evaluateHand([...p.cards, ...this.gameState.communityCards]));
+    }
+
+    const winningsById = new Map();
+    for (const pot of pots) {
+      const eligible = pot.eligiblePlayers
+        .map(id => this.gameState.players.find(p => p.id === id))
+        .filter(p => p && handById.has(p.id));
+      if (eligible.length === 0) continue;
+
+      let bestRank = -Infinity;
+      for (const p of eligible) bestRank = Math.max(bestRank, handById.get(p.id).rank);
+      const potWinners = eligible.filter(p => handById.get(p.id).rank === bestRank);
+
+      const share = Math.floor(pot.amount / potWinners.length);
+      const remainder = pot.amount - share * potWinners.length;
+      potWinners.forEach((w, i) => {
+        const amt = share + (i < remainder ? 1 : 0);
+        w.chips += amt;
+        winningsById.set(w.id, (winningsById.get(w.id) || 0) + amt);
+      });
+    }
+
+    this.gameState.pot = 0;
+    this._lastWinnings = Array.from(winningsById, ([playerId, amount]) => ({ playerId, amount }));
+  }
+
+  // Award the whole pot to the last player(s) standing (everyone else folded).
+  awardPot(winners) {
+    if (winners.length === 0) return;
+
+    const pot = this.gameState.pot;
+    const share = Math.floor(pot / winners.length);
+    const remainder = pot - share * winners.length;
+
+    const winningsById = new Map();
+    winners.forEach((winner, index) => {
+      const amt = share + (index < remainder ? 1 : 0);
+      winner.chips += amt;
+      winningsById.set(winner.id, amt);
+    });
+
+    this.gameState.pot = 0;
+    this.gameState.sidePots = [];
+    this._lastWinnings = Array.from(winningsById, ([playerId, amount]) => ({ playerId, amount }));
+  }
+
+  // Players who won chips in the hand that just finished.
+  getWinners() {
+    if (this._lastWinnings && this._lastWinnings.length) {
+      return this._lastWinnings
+        .map(w => this.gameState.players.find(p => p.id === w.playerId))
+        .filter(Boolean);
+    }
+    return this.getActivePlayers();
+  }
+
+  // [{ playerId, amount }] won in the hand that just finished (amounts in MIST).
+  getWinnings() {
+    return (this._lastWinnings || []).map(w => ({ ...w }));
+  }
+
+  getGameState() {
+    return { ...this.gameState };
+  }
+
+  canStartGame() {
+    const activePlayers = this.gameState.players.filter(p => p.isActive);
+    return activePlayers.length >= 2 && !this.gameState.isGameActive;
+  }
+
+  isGameFinished() {
+    return this.gameState.phase === 'finished';
+  }
+
+  getValidActions(playerId) {
+    const player = this.gameState.players.find(p => p.id === playerId);
+    if (!player || player.isFolded || player.isAllIn) {
+      return [];
+    }
+
+    if (this.gameState.players[this.gameState.activePlayerIndex].id !== playerId) {
+      return [];
+    }
+
+    const actions = [];
+    const callAmount = this.gameState.currentBet - player.currentBet;
+
+    // Fold is always available (except in specific tournament situations)
+    actions.push('fold');
+
+    // Check/Call logic
+    if (callAmount === 0) {
+      // No bet to call, player can check
+      actions.push('check');
+    } else if (callAmount > 0 && player.chips >= callAmount) {
+      // There's a bet to call and player has enough chips
+      actions.push('call');
+    }
+
+    // Bet/Raise logic
+    if (this.gameState.currentBet === 0) {
+      // No current bet, player can bet (if they have chips)
+      if (player.chips >= this.gameState.bigBlindAmount) {
+        actions.push('bet');
+      }
+    } else {
+      // There's a current bet, player can raise
+      const minRaise = this.gameState.currentBet + this.gameState.bigBlindAmount;
+      const playerTotalAfterCall = player.currentBet + callAmount;
+      const remainingChipsAfterCall = player.chips - callAmount;
+      
+      if (remainingChipsAfterCall >= this.gameState.bigBlindAmount) {
+        actions.push('raise');
+      }
+    }
+
+    // All-in is always available if player has chips
+    if (player.chips > 0) {
+      actions.push('all-in');
+    }
+
+    return actions;
+  }
+
