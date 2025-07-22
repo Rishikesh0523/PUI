@@ -794,3 +794,209 @@ class PokerGameEngine {
     return actions;
   }
 
+  // Helper methods
+  resetPlayerActions() {
+    this.gameState.players.forEach(player => {
+      if (player.isActive && !player.isFolded && !player.isAllIn) {
+        player.hasActed = false;
+      }
+    });
+  }
+
+  // Players still contesting the pot. All-in players (chips === 0) ARE still
+  // in the hand and eligible to win at showdown, so they must be included here.
+  getActivePlayers() {
+    return this.gameState.players.filter(player =>
+      player.isActive && !player.isFolded
+    );
+  }
+
+  // Players who can still take a betting action this round (not folded, not all-in).
+  getPlayersAbleToAct() {
+    return this.gameState.players.filter(player =>
+      player.isActive && !player.isFolded && !player.isAllIn
+    );
+  }
+
+  getNextActivePlayerIndex(currentIndex) {
+    const players = this.gameState.players;
+    let nextIndex = (currentIndex + 1) % players.length;
+    
+    // Find next active player who hasn't folded and isn't all-in
+    let attempts = 0;
+    while (attempts < players.length) {
+      const player = players[nextIndex];
+      if (player.isActive && !player.isFolded && !player.isAllIn) {
+        return nextIndex;
+      }
+      nextIndex = (nextIndex + 1) % players.length;
+      attempts++;
+    }
+    
+    // If no active player found, return current index
+    return currentIndex;
+  }
+
+  initializeDeck() {
+    this.deck = shuffleDeck(createDeck());
+  }
+
+  dealCard() {
+    if (this.deck.length === 0) {
+      throw new Error('No cards left in deck');
+    }
+    return this.deck.pop();
+  }
+
+  burnCard() {
+    if (this.deck.length > 0) {
+      this.deck.pop(); // Discard the top card
+    }
+  }
+
+  // Enhanced action processing
+  executePlayerAction(player, action, amount) {
+    console.log('🎯 executePlayerAction called for:', player.displayName, 'action:', action);
+    console.log('   Player current state:', {
+      currentBet: player.currentBet,
+      chips: player.chips,
+      hasActed: player.hasActed
+    });
+    console.log('   Game state:', {
+      currentBet: this.gameState.currentBet,
+      phase: this.gameState.phase
+    });
+
+    player.hasActed = true;
+    player.lastAction = action;
+    console.log('✅ Set hasActed = true for', player.displayName);
+
+    switch (action) {
+      case 'fold':
+        player.isFolded = true;
+        console.log('✅ Player folded');
+        break;
+
+      case 'check':
+        if (this.gameState.currentBet > player.currentBet) {
+          console.error('❌ Cannot check: currentBet', this.gameState.currentBet, '> player.currentBet', player.currentBet);
+          throw new Error('Cannot check when there is a bet to call');
+        }
+        console.log('✅ Player checked successfully');
+        // Check doesn't change chip amounts
+        break;
+
+      case 'call':
+        const callAmount = Math.min(
+          this.gameState.currentBet - player.currentBet,
+          player.chips
+        );
+        
+        if (callAmount <= 0) {
+          throw new Error('Nothing to call');
+        }
+        
+        player.chips -= callAmount;
+        player.currentBet += callAmount;
+        player.totalContributed = (player.totalContributed || 0) + callAmount;
+        this.gameState.pot += callAmount;
+
+        if (player.chips === 0) {
+          player.isAllIn = true;
+        }
+        break;
+
+      case 'bet':
+        if (this.gameState.currentBet > 0) {
+          throw new Error('Cannot bet when there is already a bet');
+        }
+        
+        if (amount < this.gameState.bigBlindAmount) {
+          throw new Error(`Minimum bet is ${this.gameState.bigBlindAmount}`);
+        }
+        
+        if (amount > player.chips) {
+          throw new Error('Insufficient chips for bet');
+        }
+        
+        player.chips -= amount;
+        player.currentBet = amount;
+        player.totalContributed = (player.totalContributed || 0) + amount;
+        this.gameState.currentBet = amount;
+        this.gameState.pot += amount;
+
+        // Reset other players' acted status for new betting round
+        this.resetPlayerActions();
+        player.hasActed = true;
+        player.lastAction = 'bet';
+
+        if (player.chips === 0) {
+          player.isAllIn = true;
+        }
+        break;
+
+      case 'raise':
+        if (this.gameState.currentBet === 0) {
+          throw new Error('Cannot raise when there is no bet');
+        }
+        
+        const callAmountForRaise = this.gameState.currentBet - player.currentBet;
+        const minRaise = this.gameState.currentBet + this.gameState.bigBlindAmount;
+        
+        if (amount < minRaise) {
+          throw new Error(`Minimum raise to ${minRaise}`);
+        }
+        
+        const totalBetAmount = amount;
+        const raiseAmount = totalBetAmount - player.currentBet;
+        
+        if (raiseAmount > player.chips) {
+          throw new Error('Insufficient chips for raise');
+        }
+        
+        player.chips -= raiseAmount;
+        player.currentBet = totalBetAmount;
+        player.totalContributed = (player.totalContributed || 0) + raiseAmount;
+        this.gameState.currentBet = totalBetAmount;
+        this.gameState.pot += raiseAmount;
+
+        // Reset other players' acted status for new betting round
+        this.resetPlayerActions();
+        player.hasActed = true;
+        player.lastAction = 'raise';
+
+        if (player.chips === 0) {
+          player.isAllIn = true;
+        }
+        break;
+
+      case 'all-in':
+        const allInAmount = player.chips;
+        
+        if (allInAmount === 0) {
+          throw new Error('Player has no chips to go all-in');
+        }
+        
+        player.chips = 0;
+        player.currentBet += allInAmount;
+        player.totalContributed = (player.totalContributed || 0) + allInAmount;
+        this.gameState.pot += allInAmount;
+        player.isAllIn = true;
+        
+        // Update current bet if all-in amount is higher
+        if (player.currentBet > this.gameState.currentBet) {
+          this.gameState.currentBet = player.currentBet;
+          // Reset other players' acted status for new betting round
+          this.resetPlayerActions();
+          player.hasActed = true;
+          player.lastAction = 'all-in';
+        }
+        break;
+
+      default:
+        throw new Error(`Unknown action: ${action}`);
+    }
+  }
+}
+
+module.exports = { PokerGameEngine };
