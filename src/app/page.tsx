@@ -440,3 +440,232 @@ export default function Home() {
           </div>
         </div>
 
+        {/* Active Rooms */}
+        <div className="max-w-5xl mx-auto mt-16">
+          <h3 className="text-3xl font-semibold text-white mb-8 flex items-center">
+            <div className="bg-green-500/20 w-12 h-12 rounded-full flex items-center justify-center mr-4">
+              <Club className="w-6 h-6 text-green-400" />
+            </div>
+            Active Rooms ({gameService.rooms.length})
+          </h3>
+          <div className="bg-gradient-to-br from-black/40 to-black/20 backdrop-blur-md rounded-xl border border-green-500/30 overflow-hidden shadow-2xl">
+            {gameService.rooms.length === 0 ? (
+              <div className="p-12">
+                <div className="text-center text-gray-400 py-8">
+                  <div className="bg-gray-500/10 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
+                    <Users className="w-10 h-10 opacity-50" />
+                  </div>
+                  <p className="text-xl font-semibold mb-2">
+                    No active rooms found
+                  </p>
+                  <p className="text-sm">
+                    Connect your wallet and create a room to get started!
+                  </p>
+                  <div className="mt-6 flex justify-center space-x-2">
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse delay-100"></div>
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse delay-200"></div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-6">
+                <div className="space-y-4">
+                  {gameService.rooms.map((room) => (
+                    <div
+                      key={room.id}
+                      className="bg-gradient-to-r from-black/50 to-black/30 rounded-xl p-6 border border-green-500/20 hover:border-green-400 transition-all duration-300 shadow-lg"
+                    >
+                      <div className="flex justify-between items-center">
+                        <div className="flex-1">
+                          <h4 className="text-white font-semibold text-lg flex items-center space-x-3 mb-2">
+                            <span>{room.name}</span>
+                            {room.isBlockchainBacked && (
+                              <span className="px-3 py-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white text-xs font-semibold rounded-full border border-blue-400">
+                                Blockchain Verified
+                              </span>
+                            )}
+                          </h4>
+                          <div className="grid grid-cols-2 gap-4 text-sm">
+                            <p className="text-green-100 flex items-center">
+                              Room Code:{" "}
+                              <span className="font-mono font-semibold ml-1 bg-green-500/20 px-2 py-1 rounded text-green-400">
+                                {room.code}
+                              </span>
+                            </p>
+                            <p className="text-green-100 flex items-center">
+                              Players:{" "}
+                              <span className="font-semibold ml-1">
+                                {room.playerCount || 0}/{room.maxPlayers || 6}
+                              </span>
+                            </p>
+                            <p className="text-green-100 flex items-center">
+                              Min Buy-in:{" "}
+                              <span className="font-semibold ml-1">
+                                {formatSuiWithUnit(
+                                  room.minBuyIn ||
+                                    room.settings?.minBuyIn ||
+                                    1000000000
+                                )}
+                              </span>
+                            </p>
+                            <p className="text-green-100 flex items-center">
+                              Status:{" "}
+                              <span
+                                className={`font-semibold ml-1 px-2 py-1 rounded text-xs ${
+                                  room.isActive
+                                    ? "bg-green-500/20 text-green-400"
+                                    : "bg-yellow-500/20 text-yellow-400"
+                                }`}
+                              >
+                                {room.isActive ? "Playing" : "Waiting"}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center ml-6">
+                          <button
+                            onClick={() => {
+                              setRoomCode(room.code);
+                              handleJoinRoom();
+                            }}
+                            disabled={
+                              !wallet.isConnected ||
+                              (room.playerCount || 0) >=
+                                (room.maxPlayers ||
+                                  room.settings?.maxPlayers ||
+                                  6) ||
+                              blockchain.isTransacting
+                            }
+                            className="px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 disabled:from-gray-600 disabled:to-gray-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all duration-200 transform hover:scale-105 shadow-lg"
+                          >
+                            {blockchain.isTransacting
+                              ? "Joining..."
+                              : room.isBlockchainBacked
+                                ? "Join & Pay"
+                                : "Join Room"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Create Room Modal */}
+        {showCreateModal && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
+            <div className="bg-gray-900 border border-green-500/20 rounded-lg p-6 w-full max-w-md mx-4">
+              <h3 className="text-xl font-semibold text-white mb-4">
+                Create New Room
+              </h3>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-green-100 mb-2">
+                    Room Name
+                  </label>
+                  <input
+                    type="text"
+                    value={roomSettings.name}
+                    onChange={(e) =>
+                      setRoomSettings({ ...roomSettings, name: e.target.value })
+                    }
+                    placeholder="Enter room name"
+                    className="w-full px-3 py-2 bg-black/50 border border-green-500/30 rounded text-white placeholder-gray-400 focus:outline-none focus:border-green-500"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-green-100 mb-2">
+                      Min Buy-in (SUI)
+                    </label>
+                    <input
+                      type="number"
+                      min={0.1}
+                      step={0.1}
+                      value={roomSettings.minBuyIn / 1000000000}
+                      onChange={(e) => {
+                        const sui = parseFloat(e.target.value);
+                        setRoomSettings({
+                          ...roomSettings,
+                          minBuyIn: (Number.isNaN(sui) ? 0 : Math.max(0, sui)) * 1000000000,
+                        });
+                      }}
+                      className="w-full px-3 py-2 bg-black/50 border border-green-500/30 rounded text-white focus:outline-none focus:border-green-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-green-100 mb-2">
+                      Max Players
+                    </label>
+                    <select
+                      value={roomSettings.maxPlayers}
+                      onChange={(e) =>
+                        setRoomSettings({
+                          ...roomSettings,
+                          maxPlayers: parseInt(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 bg-black/50 border border-green-500/30 rounded text-white focus:outline-none focus:border-green-500"
+                    >
+                      {[2, 3, 4, 5, 6, 7, 8].map((num) => (
+                        <option key={num} value={num}>
+                          {num}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex space-x-3 mt-6">
+                  <button
+                    onClick={() => setShowCreateModal(false)}
+                    className="flex-1 px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={submitCreateRoom}
+                    disabled={blockchain.isTransacting}
+                    className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white rounded transition-colors"
+                  >
+                    {blockchain.isTransacting
+                      ? "Creating on Blockchain..."
+                      : "Create Room"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Getting Started Modal */}
+        <GettingStartedModal
+          isOpen={showGettingStarted}
+          onClose={() => setShowGettingStarted(false)}
+        />
+
+        {/* Wallet Selection Modal */}
+        <WalletSelectionModal
+          isOpen={showWalletModal}
+          onClose={() => setShowWalletModal(false)}
+          onSelectWallet={(walletName) => {
+            setShowWalletModal(false);
+            wallet.connectSpecificWallet(walletName);
+          }}
+          availableWallets={wallet.availableWallets}
+          isLoading={wallet.isLoading}
+        />
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-green-500/20 bg-black/20 backdrop-blur-md mt-16 py-6">
+        <div className="container mx-auto text-center text-sm text-green-100">
+          <p>Sui Poker - Decentralized Texas Hold&apos;em on Sui Blockchain</p>
+        </div>
+      </footer>
+    </div>
+  );
+}
