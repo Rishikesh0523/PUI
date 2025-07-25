@@ -77,3 +77,85 @@ const gameRooms = new Map();
 const playerConnections = new Map();
 const gameEngines = new Map(); // Store poker game engines
 
+// Utility functions
+const generateRoomCode = () => {
+  // Generate a more unique room code
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let result = '';
+  for (let i = 0; i < 6; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+};
+
+const generateUniqueRoomCode = async () => {
+  let attempts = 0;
+  const maxAttempts = 10;
+  
+  while (attempts < maxAttempts) {
+    const code = generateRoomCode();
+    
+    // Check if code already exists in database
+    const existing = await new Promise((resolve, reject) => {
+      db.get('SELECT code FROM rooms WHERE code = ? AND is_active = 1', [code], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+    
+    if (!existing) {
+      return code;
+    }
+    
+    attempts++;
+  }
+  
+  // Fallback: add timestamp
+  return generateRoomCode() + Date.now().toString().slice(-2);
+};
+
+// Validate room settings and guarantee the blinds can never exceed the buy-in
+// (otherwise the blinds put everyone all-in on the first hand and the game
+// can't be played). Returns a clean settings object.
+const sanitizeSettings = (raw = {}) => {
+  const minBuyIn = Number(raw.minBuyIn) > 0 ? Number(raw.minBuyIn) : 1000000000;
+  const maxBuyIn = Number(raw.maxBuyIn) >= minBuyIn ? Number(raw.maxBuyIn) : minBuyIn * 10;
+
+  let maxPlayers = parseInt(raw.maxPlayers, 10);
+  if (!Number.isFinite(maxPlayers) || maxPlayers < 2) maxPlayers = 6;
+  if (maxPlayers > 8) maxPlayers = 8;
+
+  let bigBlind = Number(raw.bigBlind);
+  if (!Number.isFinite(bigBlind) || bigBlind <= 0 || bigBlind > minBuyIn / 2) {
+    bigBlind = Math.max(1, Math.floor(minBuyIn / 100)); // ~100 BB stacks
+  }
+  let smallBlind = Number(raw.smallBlind);
+  if (!Number.isFinite(smallBlind) || smallBlind <= 0 || smallBlind >= bigBlind) {
+    smallBlind = Math.max(1, Math.floor(bigBlind / 2));
+  }
+
+  return { minBuyIn, maxBuyIn, maxPlayers, smallBlind, bigBlind };
+};
+
+const createGameState = (settings) => {
+  return {
+    id: Math.random().toString(36).substring(2, 9),
+    players: [],
+    communityCards: [],
+    pot: 0,
+    currentBet: 0,
+    phase: 'waiting',
+    dealerPosition: 0,
+    activePlayerIndex: 0,
+    smallBlindAmount: settings.smallBlind,
+    bigBlindAmount: settings.bigBlind,
+    maxPlayers: settings.maxPlayers,
+    isGameActive: false,
+    roundNumber: 0,
+    sidePots: []
+  };
+};
+
+// Utility function to convert MIST to SUI
+const mistToSui = (mist) => mist / 1000000000;
+
