@@ -262,3 +262,232 @@ const announceIfFinished = async (room, gameEngine) => {
   }
 };
 
+// Socket.io connection handling
+io.on('connection', (socket) => {
+  console.log(`User connected: ${socket.id}`);
+
+  // Send current rooms list
+  socket.on('get_rooms', () => {
+    socket.emit('rooms_list', buildRoomsList());
+  });
+
+  // Create room
+  socket.on('create_room', async (data) => {
+    try {
+      const { name, createdBy, code, blockchainRoomId, transactionDigest } = data;
+      const settings = sanitizeSettings(data.settings);
+      const roomCode = code || await generateUniqueRoomCode(); // Use blockchain-generated code if available
+      const roomId = Math.random().toString(36).substring(2, 9);
+      
+      console.log('Creating room with data:', { name, roomCode, createdBy, settings });
+      
+      const room = {
+        id: roomId,
+        code: roomCode,
+        name,
+        gameState: createGameState(settings),
+        createdBy,
+        createdAt: new Date(),
+        settings,
+        isActive: true,
+        // Blockchain integration fields
+        blockchainRoomId: blockchainRoomId || null,
+        transactionDigest: transactionDigest || null,
+        isBlockchainBacked: !!blockchainRoomId
+      };
+
+      // Save to database with blockchain fields
+      db.run(
+        'INSERT INTO rooms (id, code, name, creator_address, settings, is_active, blockchain_room_id, transaction_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [roomId, roomCode, name, createdBy, JSON.stringify(settings), true, blockchainRoomId, transactionDigest],
+        function(err) {
+          if (err) {
+            console.error('Database error creating room:', err);
+            
+            // Handle specific database errors
+            if (err.code === 'SQLITE_CONSTRAINT' && err.message.includes('UNIQUE constraint failed: rooms.code')) {
+              socket.emit('error', { message: `Room code ${roomCode} already exists. Please try again.` });
+            } else {
+              socket.emit('error', { message: 'Failed to create room: Database error' });
+            }
+            return;
+          }
+
+          gameRooms.set(roomId, room);
+          console.log('Room successfully created and added to gameRooms map:', roomId, room.name);
+          
+          // Save initial game state
+          db.run(
+            'INSERT INTO game_states (room_id, state) VALUES (?, ?)',
+            [roomId, JSON.stringify(room.gameState)],
+            function(gameStateErr) {
+              if (gameStateErr) {
+                console.error('Error saving game state:', gameStateErr);
+                // Don't fail room creation for this, just log it
+              }
+            }
+          );
+
+          console.log('Emitting room_created event to creator');
+          socket.emit('room_created', { room, roomCode });
+          
+          // Broadcast updated rooms list to all clients
+          console.log('Broadcasting rooms list to all clients. Total rooms:', gameRooms.size);
+          io.emit('rooms_list', buildRoomsList());
+        }
+      );
+    } catch (error) {
+      console.error('Create room error:', error);
+      socket.emit('error', { message: `Failed to create room: ${error.message}` });
+    }
+  });
+
+  // Join room
+  socket.on('join_room', (data) => {
+    try {
+      const { roomCode, playerData } = data;
+      console.log('🎯 Player attempting to join room:', { roomCode, playerData, socketId: socket.id });
+      
+      // Find room by code
+      const room = Array.from(gameRooms.values()).find(r => r.code === roomCode);
+      
+      if (!room) {
+        console.log('❌ Room not found:', roomCode);
+        socket.emit('error', { message: 'Room not found' });
+        return;
+      }
+
+      console.log('🎯 Found room:', room.code, 'with', room.gameState.players.length, 'players');
+
+      // Check if player already in room
+      const existingPlayer = room.gameState.players.find(p => p.walletAddress === playerData.walletAddress);
+      
+      if (existingPlayer) {
+        // Reconnect existing player
+        console.log('✅ Reconnecting existing player:', existingPlayer.id);
+        existingPlayer.connectionStatus = 'connected';
+        
+        // CRITICAL: Set the player connection mapping
+        playerConnections.set(socket.id, { roomId: room.id, playerId: existingPlayer.id });
+        console.log('🔗 Player connection set:', { socketId: socket.id, roomId: room.id, playerId: existingPlayer.id });
+        
+        // Join socket room
+        socket.join(room.id);
+        console.log('🏠 Player joined socket room:', room.id);
+        
+        // Send updated room state to the reconnecting player
+        socket.emit('room_joined', {
+          room: redactRoomFor(room, existingPlayer.id),
+          player: existingPlayer,
+          gameState: redactGameStateFor(room.gameState, existingPlayer.id)
+        });
+
+      } else {
+        // Check if room is full
+        if (room.gameState.players.length >= room.settings.maxPlayers) {
+          console.log('❌ Room is full');
+          socket.emit('error', { message: 'Room is full' });
+          return;
+        }
+
+        // Don't let a new player join in the middle of a hand — they'd be
+        // spliced into the active player array and corrupt turn/seat indexing.
+        // They may join once the current hand finishes (phase waiting/finished).
+        const handInProgress = ['pre-flop', 'flop', 'turn', 'river', 'showdown'].includes(room.gameState.phase);
+        if (handInProgress) {
+          console.log('❌ Join blocked: hand in progress');
+          socket.emit('error', { message: 'A hand is in progress. You can join once it finishes.' });
+          return;
+        }
+
+        // Add new player
+        const player = {
+          id: Math.random().toString(36).substring(2, 9),
+          walletAddress: playerData.walletAddress,
+          displayName: playerData.displayName,
+          chips: Number(room.settings?.minBuyIn) || 1000000000,
+          cards: [],
+          isActive: true,
+          position: room.gameState.players.length,
+          hasActed: false,
+          currentBet: 0,
+          totalContributed: 0,
+          isFolded: false,
+          isAllIn: false,
+          isDealer: room.gameState.players.length === 0,
+          isSmallBlind: false,
+          isBigBlind: false,
+          connectionStatus: 'connected'
+        };
+
+        console.log('✅ Adding new player:', player.id);
+        room.gameState.players.push(player);
+        
+        // CRITICAL: Set the player connection mapping for new player
+        playerConnections.set(socket.id, { roomId: room.id, playerId: player.id });
+        console.log('🔗 New player connection set:', { socketId: socket.id, roomId: room.id, playerId: player.id });
+
+        // Join socket room
+        socket.join(room.id);
+        console.log('🏠 New player joined socket room:', room.id);
+
+        // Save player to database
+        db.run(
+          'INSERT INTO players (id, wallet_address, display_name, room_id, chips, position) VALUES (?, ?, ?, ?, ?, ?)',
+          [player.id, player.walletAddress, player.displayName, room.id, player.chips, player.position],
+          function(err) {
+            if (err) {
+              console.error('Error saving player to database:', err);
+            } else {
+              console.log('Player saved to database successfully:', player.walletAddress);
+            }
+          }
+        );
+
+        // Send room joined confirmation to the new player
+        socket.emit('room_joined', {
+          room: redactRoomFor(room, player.id),
+          player: player,
+          gameState: redactGameStateFor(room.gameState, player.id)
+        });
+
+        // Notify other players in room about the new player joining
+        emitToRoomPerViewer(
+          room,
+          'player_joined',
+          (viewerId) => ({ player, gameState: redactGameStateFor(room.gameState, viewerId) }),
+          { exceptSocketId: socket.id }
+        );
+      }
+
+      // Update game state in database
+      db.run(
+        'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+        [JSON.stringify(room.gameState), room.id]
+      );
+
+      // Send updated room state to all players in room (per-viewer redacted)
+      emitToRoomPerViewer(room, 'room_updated', (viewerId) => ({ room: redactRoomFor(room, viewerId) }));
+
+      // Broadcast updated rooms list to all clients
+      io.emit('rooms_list', buildRoomsList());
+
+      // Debug: Show current player connections
+      console.log('🔍 Current player connections:');
+      playerConnections.forEach((connection, socketId) => {
+        console.log(`  ${socketId} -> Room: ${connection.roomId}, Player: ${connection.playerId}`);
+      });
+
+      console.log('✅ Player successfully joined/reconnected to room:', {
+        playerId: existingPlayer?.id || room.gameState.players[room.gameState.players.length - 1]?.id,
+        roomCode: room.code,
+        totalPlayers: room.gameState.players.length,
+        socketId: socket.id
+      });
+
+    } catch (error) {
+      console.error('Join room error:', error);
+      socket.emit('error', { message: 'Failed to join room' });
+    }
+  });
+
