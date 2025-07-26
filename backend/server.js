@@ -159,3 +159,106 @@ const createGameState = (settings) => {
 // Utility function to convert MIST to SUI
 const mistToSui = (mist) => mist / 1000000000;
 
+// Blockchain winnings handler.
+// `winnings` is the engine's per-winner breakdown ([{ playerId, amount }] in
+// MIST). We translate it into on-chain payout instructions and ask the room
+// creator's client to sign the distribute_winnings transaction.
+const handleBlockchainWinnings = async (room, winnings) => {
+  if (!room.blockchainRoomId || !Array.isArray(winnings) || winnings.length === 0) {
+    return;
+  }
+
+  console.log(`Distributing blockchain winnings for room ${room.code}:`, winnings);
+
+  const winningsDistribution = [];
+  for (const { playerId, amount } of winnings) {
+    if (!amount || amount <= 0) continue;
+    const player = room.gameState.players.find(p => p.id === playerId);
+    if (player && player.walletAddress) {
+      winningsDistribution.push({
+        address: player.walletAddress,
+        amount: mistToSui(amount), // contract side converts back to MIST
+      });
+    }
+  }
+
+  if (winningsDistribution.length > 0) {
+    io.to(room.id).emit('distribute_winnings', {
+      roomObjectId: room.blockchainRoomId,
+      winners: winningsDistribution,
+    });
+  }
+};
+
+// ── Hole-card privacy ──────────────────────────────────────────────
+// A face-down placeholder that keeps the card count without leaking rank/suit.
+const HIDDEN_CARD = { suit: 'hidden', rank: 'X', id: 'hidden' };
+
+// Copy of a game state with every player's hole cards hidden from `viewerId`.
+// The viewer always sees their own cards; non-folded hands are revealed once
+// the hand reaches showdown. Pass viewerId = null for a pure spectator view.
+const redactGameStateFor = (gameState, viewerId) => {
+  if (!gameState || !Array.isArray(gameState.players)) return gameState;
+  const reveal = gameState.phase === 'showdown' || gameState.phase === 'finished';
+  return {
+    ...gameState,
+    players: gameState.players.map(p => {
+      const canSee = p.id === viewerId || (reveal && !p.isFolded);
+      if (canSee || !Array.isArray(p.cards) || p.cards.length === 0) return p;
+      return { ...p, cards: p.cards.map(() => HIDDEN_CARD) };
+    }),
+  };
+};
+
+const redactRoomFor = (room, viewerId) => ({
+  ...room,
+  gameState: redactGameStateFor(room.gameState, viewerId),
+});
+
+// Rooms list for the lobby — no hole cards exposed to anyone.
+const buildRoomsList = () => ({
+  rooms: Array.from(gameRooms.values())
+    .filter(r => r.isActive)
+    .map(r => redactRoomFor(r, null)),
+});
+
+// Emit an event to every connected player in a room, each receiving a game
+// state redacted from their own perspective. `build(viewerId)` returns payload.
+const emitToRoomPerViewer = (room, eventName, build, options = {}) => {
+  const { exceptSocketId } = options;
+  for (const [socketId, conn] of playerConnections.entries()) {
+    if (conn.roomId !== room.id) continue;
+    if (exceptSocketId && socketId === exceptSocketId) continue;
+    io.to(socketId).emit(eventName, build(conn.playerId));
+  }
+};
+
+// If the current hand has finished, announce the winner(s) to the room and,
+// for blockchain rooms, kick off the on-chain payout. Safe to call after any
+// state-changing action (a no-op unless the hand is actually over).
+const announceIfFinished = async (room, gameEngine) => {
+  if (room.gameState.phase !== 'finished') return;
+
+  const winners = gameEngine.getWinners ? gameEngine.getWinners() : [];
+  const winnerIds = winners.map(w => w.id);
+  console.log('🏆 Hand finished. Winners:', winnerIds);
+
+  emitToRoomPerViewer(room, 'game_finished', (viewerId) => ({
+    winners: winnerIds,
+    gameState: redactGameStateFor(room.gameState, viewerId),
+  }));
+
+  if (room.blockchainRoomId) {
+    try {
+      const winnings = gameEngine.getWinnings ? gameEngine.getWinnings() : [];
+      await handleBlockchainWinnings(room, winnings);
+    } catch (error) {
+      console.error('Failed to distribute blockchain winnings:', error);
+      io.to(room.id).emit('blockchain_error', {
+        message: 'Failed to distribute winnings automatically. Manual distribution required.',
+        error: error.message,
+      });
+    }
+  }
+};
+
