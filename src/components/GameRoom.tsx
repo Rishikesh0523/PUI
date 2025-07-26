@@ -234,3 +234,123 @@ export const GameRoom: React.FC<GameRoomProps> = ({ room, onLeave }) => {
     );
   }
 
+  // Show room lobby
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-green-900 via-green-800 to-emerald-900">
+      <div className="container mx-auto px-4 py-8">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-8">
+          <div className="flex items-center space-x-4">
+            <button
+              onClick={handleLeaveRoom}
+              className="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition-colors flex items-center gap-2"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Lobby
+            </button>
+            <div>
+              <h1 className="text-3xl font-bold text-white">{currentRoom.name}</h1>
+              <p className="text-green-100">Room Code: <span className="font-mono bg-green-500/20 px-2 py-1 rounded">{currentRoom.code}</span></p>
+            </div>
+          </div>
+        </div>
+
+        {/* Error Message */}
+        {error && (
+          <div className="bg-red-500/20 border border-red-500/30 rounded-lg p-4 mb-6">
+            <p className="text-red-100">{error}</p>
+          </div>
+        )}
+
+        {/* Room Info */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+          {/* Players */}
+          <div className="lg:col-span-2 bg-black/40 backdrop-blur-md rounded-xl p-6 border border-green-500/30">
+            <h2 className="text-xl font-semibold text-white mb-4 flex items-center gap-2">
+              <Users className="w-5 h-5" />
+              Players ({currentRoom.gameState?.players.length || 0}/{currentRoom.settings?.maxPlayers || 6})
+            </h2>
+            
+            {currentRoom.gameState?.players.length === 0 ? (
+              <p className="text-gray-400 text-center py-8">No players in room yet</p>
+            ) : (
+              <div className="space-y-3">
+                {currentRoom.gameState?.players.map((player: Player, index: number) => (
+                  <div
+                    key={player.id}
+                    className={`flex items-center justify-between p-3 rounded-lg ${
+                      player.walletAddress === currentAccount?.address 
+                        ? 'bg-green-500/20 border border-green-500/30' 
+                        : 'bg-gray-500/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full flex items-center justify-center text-white font-semibold">
+                        {player.displayName.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="text-white font-medium">{player.displayName}</p>
+                        <p className="text-gray-400 text-sm">{player.walletAddress.slice(0, 8)}...{player.walletAddress.slice(-6)}</p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-green-400 font-semibold">{formatSuiWithUnit(player.chips)}</p>
+                      <p className="text-gray-400 text-sm">{player.isActive ? 'Active' : 'Inactive'}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Game Controls */}
+          <div className="bg-black/40 backdrop-blur-md rounded-xl p-6 border border-blue-500/30">
+            <h2 className="text-xl font-semibold text-white mb-4">Game Controls</h2>
+            
+            <div className="space-y-4">
+              {canStartGame() && (
+                <button
+                  onClick={handleStartGame}
+                  disabled={isStarting}
+                  className="w-full px-4 py-3 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <Play className="w-4 h-4" />
+                  {isStarting ? 'Starting...' : 'Start Game'}
+                </button>
+              )}
+              
+              {!isInThisRoom && (
+                <div className="bg-yellow-500/20 border border-yellow-500/30 rounded-lg p-3">
+                  <p className="text-yellow-100 text-sm">Joining room...</p>
+                </div>
+              )}
+              
+              {isInThisRoom && !canStartGame() && (
+                <div className="bg-blue-500/20 border border-blue-500/30 rounded-lg p-3">
+                  <p className="text-blue-100 text-sm">
+                    {currentRoom.createdBy !== currentAccount?.address 
+                      ? 'Waiting for room creator to start the game'
+                      : (currentRoom.gameState?.players.length || 0) < 2 
+                        ? 'Need at least 2 players to start'
+                        : 'Ready to start!'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Room Settings */}
+            <div className="mt-6 pt-4 border-t border-gray-600">
+              <h3 className="text-sm font-semibold text-gray-300 mb-2">Room Settings</h3>
+              <div className="space-y-1 text-sm">
+                <p className="text-gray-400">Min Buy-in: <span className="text-white">{formatSuiWithUnit(currentRoom.settings?.minBuyIn)}</span></p>
+                <p className="text-gray-400">Max Buy-in: <span className="text-white">{formatSuiWithUnit(currentRoom.settings?.maxBuyIn)}</span></p>
+                <p className="text-gray-400">Small Blind: <span className="text-white">{formatSuiWithUnit(currentRoom.settings?.smallBlind)}</span></p>
+                <p className="text-gray-400">Big Blind: <span className="text-white">{formatSuiWithUnit(currentRoom.settings?.bigBlind)}</span></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
