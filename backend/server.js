@@ -491,3 +491,92 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Leave room
+  socket.on('leave_room', (data) => {
+    try {
+      const { roomCode } = data;
+      const connection = playerConnections.get(socket.id);
+      
+      if (connection) {
+        const room = gameRooms.get(connection.roomId);
+        if (room) {
+          const player = room.gameState.players.find(p => p.id === connection.playerId);
+          if (player) {
+            player.connectionStatus = 'disconnected';
+          }
+
+          socket.leave(room.id);
+          playerConnections.delete(socket.id);
+
+          // Update game state
+          db.run(
+            'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+            [JSON.stringify(room.gameState), room.id]
+          );
+
+          // Notify room
+          io.to(room.id).emit('player_left', { 
+            playerId: connection.playerId,
+            gameState: room.gameState 
+          });
+        }
+      }
+    } catch (error) {
+      console.error('Leave room error:', error);
+    }
+  });
+
+  // Start game
+  socket.on('start_game', async (data) => {
+    try {
+      const { roomCode } = data;
+      const connection = playerConnections.get(socket.id);
+      
+      if (!connection) {
+        socket.emit('error', { message: 'Player not in a room' });
+        return;
+      }
+
+      const room = gameRooms.get(connection.roomId);
+      if (!room) {
+        socket.emit('error', { message: 'Room not found' });
+        return;
+      }
+
+      if (room.gameState.players.length < 2) {
+        socket.emit('error', { message: 'Need at least 2 players to start' });
+        return;
+      }
+
+      // Create poker game engine
+      const gameEngine = new PokerGameEngine(room.gameState);
+      gameEngines.set(room.id, gameEngine);
+
+      // Start the game
+      const newGameState = gameEngine.startGame();
+      room.gameState = newGameState;
+
+      // Update game state in database
+      db.run(
+        'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+        [JSON.stringify(room.gameState), room.id]
+      );
+
+      // Notify the room that the game started. Each player receives a state
+      // redacted from their own perspective, so they only see their own cards.
+      emitToRoomPerViewer(room, 'game_started', (viewerId) => ({
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+      emitToRoomPerViewer(room, 'game_state_updated', (viewerId) => ({
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+
+      // If the blinds already settled the hand (everyone all-in), announce it.
+      await announceIfFinished(room, gameEngine);
+
+    } catch (error) {
+      console.error('Start game error:', error);
+      socket.emit('error', { message: 'Failed to start game' });
+    }
+  });
+
