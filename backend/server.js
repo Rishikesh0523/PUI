@@ -580,3 +580,226 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Player action (enhanced with game engine)
+  socket.on('player_action', async (data) => {
+    try {
+      const { roomId, roomCode, playerId, action, amount } = data;
+      console.log('🎯 Received player_action:', { roomId, roomCode, playerId, action, amount, socketId: socket.id });
+      
+      const connection = playerConnections.get(socket.id);
+      console.log('🔍 Player connection lookup:', { socketId: socket.id, connection });
+      
+      if (!connection) {
+        console.log('❌ Player not in a room - no connection found for socket:', socket.id);
+        console.log('🔍 All current connections:');
+        playerConnections.forEach((conn, sId) => {
+          console.log(`  ${sId} -> Room: ${conn.roomId}, Player: ${conn.playerId}`);
+        });
+        socket.emit('error', { message: 'Player not in a room' });
+        return;
+      }
+
+      const room = gameRooms.get(connection.roomId);
+      if (!room) {
+        console.log('❌ Room not found for ID:', connection.roomId);
+        socket.emit('error', { message: 'Room not found' });
+        return;
+      }
+
+      console.log('✅ Found room:', room.code, 'for player action');
+
+      const gameEngine = gameEngines.get(room.id);
+      if (!gameEngine) {
+        console.log('❌ Game not started for room:', room.id);
+        socket.emit('error', { message: 'Game not started' });
+        return;
+      }
+
+      const player = room.gameState.players.find(p => p.id === connection.playerId);
+      if (!player) {
+        console.log('❌ Player not found in room. Player ID:', connection.playerId);
+        console.log('🔍 Players in room:', room.gameState.players.map(p => ({ id: p.id, name: p.displayName })));
+        socket.emit('error', { message: 'Player not found' });
+        return;
+      }
+
+      console.log('✅ Found player:', player.displayName, 'attempting action:', action);
+
+      // Validate it's the player's turn
+      const activePlayerIndex = room.gameState.activePlayerIndex;
+      const currentActivePlayer = room.gameState.players[activePlayerIndex];
+      
+      console.log('🎮 Turn validation:', {
+        activePlayerIndex,
+        currentActivePlayer: currentActivePlayer?.displayName,
+        requestingPlayer: player.displayName,
+        isPlayersTurn: currentActivePlayer?.id === connection.playerId
+      });
+
+      if (currentActivePlayer?.id !== connection.playerId) {
+        console.log('❌ Not player\'s turn. Current player:', currentActivePlayer?.displayName, 'Requesting player:', player.displayName);
+        socket.emit('error', { message: 'Not your turn' });
+        return;
+      }
+
+      console.log('✅ Processing action through game engine...');
+      
+      // Process action through game engine
+      const actionType = typeof action === 'string' ? action : action.type;
+      
+      console.log('🎯 About to call processPlayerAction with:', {
+        playerId: connection.playerId,
+        actionType,
+        amount: amount || 0
+      });
+      
+      try {
+        const newGameState = gameEngine.processPlayerAction(connection.playerId, actionType, amount || 0);
+        room.gameState = newGameState;
+
+        console.log('✅ Action processed successfully. New game state:', {
+          phase: room.gameState.phase,
+          activePlayerIndex: room.gameState.activePlayerIndex,
+          activePlayer: room.gameState.players[room.gameState.activePlayerIndex]?.displayName,
+          pot: room.gameState.pot,
+          currentBet: room.gameState.currentBet
+        });
+      } catch (gameEngineError) {
+        console.error('❌ Game engine error:', gameEngineError.message);
+        socket.emit('error', { message: gameEngineError.message });
+        return;
+      }
+
+      // Update game state in database
+      db.run(
+        'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+        [JSON.stringify(room.gameState), room.id]
+      );
+
+      // Notify room about the player action (per-viewer redacted state).
+      console.log('📤 Sending player_action response:', {
+        actionSent: actionType,
+        playerLastAction: player.lastAction,
+        responseTo: player.displayName
+      });
+      emitToRoomPerViewer(room, 'player_action', (viewerId) => ({
+        playerId: player.id,
+        playerName: player.displayName,
+        action: actionType,
+        amount: amount || 0,
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+
+      // Check if game phase changed
+      if (room.gameState.phase === 'flop' || room.gameState.phase === 'turn' || room.gameState.phase === 'river') {
+        // Community cards were dealt
+        console.log('🃏 Community cards dealt for phase:', room.gameState.phase);
+        io.to(room.id).emit('community_cards', {
+          cards: room.gameState.communityCards,
+          phase: room.gameState.phase
+        });
+      }
+
+      // If the hand finished, announce winners + handle blockchain payouts.
+      await announceIfFinished(room, gameEngine);
+
+      // Send updated game state to all players (per-viewer redacted)
+      emitToRoomPerViewer(room, 'game_state_updated', (viewerId) => ({
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+
+    } catch (error) {
+      console.error('🚨 Player action error:', error);
+      socket.emit('error', { message: error.message || 'Failed to process action' });
+    }
+  });
+
+  // Get valid actions for a player
+  socket.on('get_valid_actions', (data) => {
+    try {
+      const connection = playerConnections.get(socket.id);
+      
+      if (!connection) {
+        socket.emit('error', { message: 'Player not in a room' });
+        return;
+      }
+
+      const room = gameRooms.get(connection.roomId);
+      if (!room) {
+        socket.emit('error', { message: 'Room not found' });
+        return;
+      }
+
+      const gameEngine = gameEngines.get(room.id);
+      if (!gameEngine) {
+        socket.emit('valid_actions', { actions: [] });
+        return;
+      }
+
+      const validActions = gameEngine.getValidActions(connection.playerId);
+      socket.emit('valid_actions', { actions: validActions });
+
+    } catch (error) {
+      console.error('Get valid actions error:', error);
+      socket.emit('error', { message: 'Failed to get valid actions' });
+    }
+  });
+
+  // Start new round
+  socket.on('start_new_round', async (data) => {
+    try {
+      const connection = playerConnections.get(socket.id);
+      
+      if (!connection) {
+        socket.emit('error', { message: 'Player not in a room' });
+        return;
+      }
+
+      const room = gameRooms.get(connection.roomId);
+      if (!room) {
+        socket.emit('error', { message: 'Room not found' });
+        return;
+      }
+
+      const gameEngine = gameEngines.get(room.id);
+      if (!gameEngine) {
+        socket.emit('error', { message: 'Game not started' });
+        return;
+      }
+
+      // A new hand can be dealt once the previous one finished and at least two
+      // players still have chips. canStartGame() is intentionally NOT used here:
+      // it only permits the very first game (when no game is active yet).
+      const fundedPlayers = room.gameState.players.filter(p => p.chips > 0);
+      if (fundedPlayers.length < 2) {
+        socket.emit('error', { message: 'Need at least 2 funded players for another hand' });
+        return;
+      }
+
+      // Start new round
+      const newGameState = gameEngine.startNewRound();
+      room.gameState = newGameState;
+
+      // Update game state in database
+      db.run(
+        'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+        [JSON.stringify(room.gameState), room.id]
+      );
+
+      // Notify room about the new round (per-viewer redacted state).
+      emitToRoomPerViewer(room, 'new_round_started', (viewerId) => ({
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+      emitToRoomPerViewer(room, 'game_state_updated', (viewerId) => ({
+        gameState: redactGameStateFor(room.gameState, viewerId),
+      }));
+
+      // Handle the rare case where the new hand is immediately all-in.
+      await announceIfFinished(room, gameEngine);
+
+    } catch (error) {
+      console.error('Start new round error:', error);
+      socket.emit('error', { message: 'Failed to start new round' });
+    }
+  });
+
