@@ -211,3 +211,102 @@ export const ProfessionalPokerTable: React.FC<ProfessionalPokerTableProps> = ({
     };
   };
 
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 relative overflow-hidden">
+      {/* Top HUD */}
+      <div className="absolute top-4 left-4 right-4 z-20 flex justify-between items-start gap-3">
+        <div className="bg-black/50 backdrop-blur-md rounded-xl px-4 py-3 border border-white/10 flex items-center gap-3">
+          <Spade className="w-6 h-6 text-emerald-400" />
+          <div>
+            <div className="text-white font-semibold leading-tight">Texas Hold&apos;em</div>
+            <div className="text-gray-300 text-xs">
+              Phase: <span className="text-emerald-400 capitalize">{gameState.phase}</span>
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={() => setShowHandRankings(true)}
+          className="bg-black/50 backdrop-blur-md rounded-xl p-3 border border-white/10 text-white hover:bg-black/70 transition-all"
+          title="Hand rankings"
+        >
+          <Star className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Felt + seats */}
+      <div className="h-screen flex items-center justify-center p-6">
+        <div className="relative w-full max-w-5xl aspect-[16/10]">
+          {/* Table */}
+          <div className="absolute inset-0 rounded-[48%] bg-gradient-to-br from-emerald-700 to-emerald-900 border-[10px] border-amber-800/80 shadow-[0_30px_80px_rgba(0,0,0,0.6)]">
+            <div className="absolute inset-5 rounded-[48%] border-2 border-emerald-400/20" />
+          </div>
+
+          {/* Center: pot + community cards */}
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-4 w-[70%]">
+            <div className="bg-black/40 backdrop-blur-md rounded-2xl px-5 py-2 border border-yellow-400/30 text-center">
+              <div className="text-yellow-400 text-[11px] font-semibold tracking-widest">POT</div>
+              <div className="text-white text-2xl font-bold">{sui(gameState.pot)} SUI</div>
+              <div className="text-gray-300 text-[11px]">To call: {sui(gameState.currentBet)}</div>
+            </div>
+            <div className="flex gap-2">
+              {gameState.communityCards.map((card, i) => (
+                <PlayingCard key={i} card={card} />
+              ))}
+              {Array.from({ length: 5 - gameState.communityCards.length }).map((_, i) => (
+                <div
+                  key={`ph-${i}`}
+                  className="w-12 h-16 rounded-lg border-2 border-dashed border-emerald-300/20"
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Seats */}
+          {players.map((player, index) => (
+            <Seat
+              key={player.id}
+              player={player}
+              isCurrentPlayer={me?.id === player.id}
+              isActive={index === gameState.activePlayerIndex && gameState.isGameActive}
+              revealCards={isShowdown && !player.isFolded}
+              style={seatStyle(index)}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Winner banner */}
+      {isShowdown && winners.length > 0 && (
+        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 z-30">
+          <div className="bg-black/80 backdrop-blur-md rounded-2xl px-6 py-4 border border-yellow-400/40 flex items-center gap-3 shadow-2xl">
+            <Trophy className="w-7 h-7 text-yellow-400" />
+            <span className="text-yellow-300 font-bold text-lg">
+              {winners.map((w) => w.displayName).join(' & ')} win{winners.length === 1 ? 's' : ''} the pot!
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom action bar for the current player */}
+      <div className="absolute bottom-0 left-0 right-0 z-20">
+        <div className="bg-black/60 backdrop-blur-md border-t border-white/10 px-4 py-4">
+          <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center gap-4">
+            {/* Your hand */}
+            <div className="flex items-center gap-3">
+              <div className="flex gap-1">
+                {me && me.cards.length > 0 ? (
+                  me.cards.map((card, i) => <PlayingCard key={i} card={card} size="lg" />)
+                ) : (
+                  <>
+                    <PlayingCard faceDown size="lg" />
+                    <PlayingCard faceDown size="lg" />
+                  </>
+                )}
+              </div>
+              <div className="text-sm">
+                <div className="text-white font-semibold">{me?.displayName ?? 'You'}</div>
+                <div className="text-emerald-400 font-mono text-xs">{me ? `${sui(me.chips)} SUI` : '—'}</div>
+                {myHand && <div className="text-blue-300 text-xs mt-0.5">{myHand.name}</div>}
+              </div>
+            </div>
+
