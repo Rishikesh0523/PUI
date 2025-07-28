@@ -106,3 +106,108 @@ const Seat: React.FC<{
           )}
         </div>
 
+        {/* Badges + status */}
+        <div className="flex flex-wrap justify-center gap-1 mt-2 min-h-[18px]">
+          {player.isDealer && <span className="px-1.5 rounded bg-yellow-500 text-black text-[10px] font-bold">D</span>}
+          {player.isSmallBlind && <span className="px-1.5 rounded bg-blue-500 text-white text-[10px] font-bold">SB</span>}
+          {player.isBigBlind && <span className="px-1.5 rounded bg-red-500 text-white text-[10px] font-bold">BB</span>}
+          {player.isFolded && <span className="px-1.5 rounded bg-red-600/30 text-red-300 text-[10px]">Folded</span>}
+          {player.isAllIn && <span className="px-1.5 rounded bg-purple-600/30 text-purple-300 text-[10px]">All-In</span>}
+          {player.connectionStatus === 'disconnected' && (
+            <span className="px-1.5 rounded bg-gray-600/40 text-gray-300 text-[10px]">Offline</span>
+          )}
+        </div>
+      </div>
+
+      {/* Current bet chip */}
+      {player.currentBet > 0 && (
+        <div className="mx-auto mt-1 w-fit px-2 py-0.5 rounded-full bg-amber-500/90 text-black text-[11px] font-bold shadow">
+          {sui(player.currentBet)}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ProfessionalPokerTable: React.FC<ProfessionalPokerTableProps> = ({
+  roomId,
+  gameState,
+  currentPlayer,
+  isHost = false,
+}) => {
+  const { socket, winnerIds, myPlayerId, startNewRound } = useGameService();
+  const { evaluatePokerHand, getHandRankingExplanation } = usePokerGameService();
+  const [showHandRankings, setShowHandRankings] = useState(false);
+  const [betAmount, setBetAmount] = useState(0);
+
+  const players = gameState.players;
+  const activePlayer = players[gameState.activePlayerIndex];
+  const isShowdown = gameState.phase === 'showdown' || gameState.phase === 'finished';
+  // Players who still have chips to post blinds for another hand.
+  const fundedCount = players.filter((p) => p.chips > 0).length;
+  const canContinue = fundedCount >= 2;
+
+  // Resolve "me" by the authoritative server-assigned id first, then the
+  // currentPlayer prop. This is what makes turn detection reliable.
+  const me =
+    players.find((p) => p.id === myPlayerId) ||
+    (currentPlayer ? players.find((p) => p.id === currentPlayer.id) ?? currentPlayer : null);
+  const isMyTurn = !!me && activePlayer?.id === me.id && gameState.isGameActive && !me.isFolded && !me.isAllIn;
+
+  // What this player must add to call. Capped at their stack (a short call is
+  // simply an all-in for less, which the engine handles).
+  const callAmount = me ? Math.min(me.chips, Math.max(0, gameState.currentBet - me.currentBet)) : 0;
+  const minRaise = gameState.currentBet === 0 ? gameState.bigBlindAmount : gameState.currentBet + gameState.bigBlindAmount;
+  // The maximum total bet this player can commit (their whole stack, all-in).
+  const maxTotalBet = me ? me.currentBet + me.chips : 0;
+  // A standard bet/raise is only possible if the stack can cover a full min
+  // raise; otherwise the player must use All-In instead.
+  const canBetOrRaise = !!me && isMyTurn && maxTotalBet >= minRaise && me.chips > 0;
+  // Clamp the slider value into the valid [minRaise, maxTotalBet] range.
+  const betValue = Math.min(Math.max(betAmount, minRaise), maxTotalBet);
+
+  // Keep the bet slider within a valid range whenever the turn/state changes.
+  useEffect(() => {
+    if (isMyTurn && me) {
+      setBetAmount(Math.min(maxTotalBet, minRaise));
+    }
+  }, [isMyTurn, gameState.currentBet, gameState.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const myHand = useMemo(() => {
+    if (me && me.cards.length > 0 && gameState.communityCards.length > 0) {
+      return evaluatePokerHand(me.cards, gameState.communityCards);
+    }
+    return null;
+  }, [me, gameState.communityCards, evaluatePokerHand]);
+
+  const sendAction = (action: PlayerAction, amount?: number) => {
+    if (!me || !socket) return;
+    socket.emit('player_action', {
+      roomId,
+      roomCode: roomId,
+      playerId: me.id,
+      action,
+      amount: action === 'raise' || action === 'bet' ? amount : undefined,
+    });
+  };
+
+  // Winner(s) of the finished hand. Prefer the authoritative list from the
+  // server's game_finished event; fall back to the last player standing.
+  const winners = useMemo(() => {
+    if (!isShowdown) return [];
+    if (winnerIds.length > 0) return players.filter((p) => winnerIds.includes(p.id));
+    return players.filter((p) => !p.isFolded && p.isActive);
+  }, [isShowdown, winnerIds, players]);
+
+  // Lay seats around an ellipse, rotating so the current player sits at the bottom.
+  const myIndex = me ? players.findIndex((p) => p.id === me.id) : 0;
+  const seatStyle = (index: number): React.CSSProperties => {
+    const n = players.length || 1;
+    const slot = (index - (myIndex < 0 ? 0 : myIndex) + n) % n;
+    const angle = (Math.PI / 2) + (slot * 2 * Math.PI) / n; // 90° = bottom-center
+    return {
+      left: `${50 + Math.cos(angle) * 42}%`,
+      top: `${50 + Math.sin(angle) * 40}%`,
+    };
+  };
+
