@@ -310,3 +310,120 @@ export const ProfessionalPokerTable: React.FC<ProfessionalPokerTableProps> = ({
               </div>
             </div>
 
+            {/* Actions */}
+            <div className="flex-1 w-full">
+              {isMyTurn ? (
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => sendAction('fold')}
+                      className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-semibold transition-all"
+                    >
+                      Fold
+                    </button>
+                    {callAmount === 0 ? (
+                      <button
+                        onClick={() => sendAction('check')}
+                        className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-sky-600 to-sky-700 hover:from-sky-500 hover:to-sky-600 text-white font-semibold transition-all"
+                      >
+                        Check
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => sendAction('call')}
+                        className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white font-semibold transition-all"
+                      >
+                        {me && gameState.currentBet - me.currentBet >= me.chips
+                          ? `Call All-In ${sui(callAmount)}`
+                          : `Call ${sui(callAmount)}`}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Bet / raise control */}
+                  {canBetOrRaise && (
+                    <div className="flex items-center gap-3 flex-1">
+                      <input
+                        type="range"
+                        min={minRaise}
+                        max={maxTotalBet}
+                        step={gameState.bigBlindAmount}
+                        value={betValue}
+                        onChange={(e) => setBetAmount(Number(e.target.value))}
+                        className="flex-1 accent-amber-500"
+                      />
+                      <span className="text-amber-300 font-mono text-sm w-20 text-right">{sui(betValue)}</span>
+                      <button
+                        onClick={() => sendAction(gameState.currentBet === 0 ? 'bet' : 'raise', betValue)}
+                        className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-semibold transition-all whitespace-nowrap"
+                      >
+                        {gameState.currentBet === 0 ? 'Bet' : 'Raise'}
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => sendAction('all-in')}
+                    className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white font-semibold transition-all whitespace-nowrap"
+                  >
+                    All-In
+                  </button>
+                </div>
+              ) : isShowdown ? (
+                <div className="flex flex-wrap items-center gap-3 justify-center md:justify-start">
+                  {!canContinue ? (
+                    <span className="text-amber-300 text-sm font-semibold">
+                      🏆 Game over — only one player has chips left. Leave the table to start a new game.
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-gray-300 text-sm">Hand complete.</span>
+                      {isHost ? (
+                        <button
+                          onClick={() => startNewRound(roomId)}
+                          className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white font-semibold transition-all"
+                        >
+                          Deal Next Hand
+                        </button>
+                      ) : (
+                        <span className="text-gray-400 text-sm">Waiting for the host to deal the next hand…</span>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="text-center md:text-left text-gray-300 text-sm">
+                  {!gameState.isGameActive
+                    ? 'Waiting for the game to start…'
+                    : `Waiting for ${activePlayer?.displayName ?? 'other players'} to act…`}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Hand rankings modal */}
+      {showHandRankings && (
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+          <div className="bg-gray-900 rounded-2xl p-6 border border-emerald-500/30 max-w-md w-full">
+            <h3 className="text-xl font-bold text-white mb-4">Poker Hand Rankings</h3>
+            <div className="space-y-1.5">
+              {getHandRankingExplanation().map((ranking, i) => (
+                <div key={i} className="text-gray-300 text-sm">
+                  {ranking}
+                </div>
+              ))}
+            </div>
+            <button
+              onClick={() => setShowHandRankings(false)}
+              className="mt-5 w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg transition-all"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
