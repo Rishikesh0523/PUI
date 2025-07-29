@@ -803,3 +803,110 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Handle disconnection
+  socket.on('disconnect', () => {
+    console.log(`User disconnected: ${socket.id}`);
+    
+    const connection = playerConnections.get(socket.id);
+    if (connection) {
+      const room = gameRooms.get(connection.roomId);
+      if (room) {
+        const player = room.gameState.players.find(p => p.id === connection.playerId);
+        if (player) {
+          player.connectionStatus = 'disconnected';
+          
+          // Update game state
+          db.run(
+            'UPDATE game_states SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE room_id = ?',
+            [JSON.stringify(room.gameState), room.id]
+          );
+
+          // Notify room
+          io.to(room.id).emit('player_disconnected', { 
+            playerId: connection.playerId,
+            gameState: room.gameState 
+          });
+        }
+      }
+      playerConnections.delete(socket.id);
+    }
+  });
+});
+
+// Load existing rooms from database on startup
+db.all('SELECT * FROM rooms WHERE is_active = 1', [], (err, rows) => {
+  if (err) {
+    console.error('Error loading rooms:', err);
+    return;
+  }
+
+  rows.forEach(row => {
+    const room = {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      createdBy: row.creator_address,
+      createdAt: new Date(row.created_at),
+      settings: JSON.parse(row.settings),
+      isActive: Boolean(row.is_active),
+      // Restore blockchain linkage so payouts keep working after a restart
+      blockchainRoomId: row.blockchain_room_id || null,
+      transactionDigest: row.transaction_digest || null,
+      isBlockchainBacked: !!row.blockchain_room_id,
+      gameState: createGameState(JSON.parse(row.settings))
+    };
+
+    // Load game state if exists
+    db.get('SELECT state FROM game_states WHERE room_id = ?', [row.id], (err, stateRow) => {
+      if (!err && stateRow) {
+        room.gameState = JSON.parse(stateRow.state);
+      }
+      gameRooms.set(room.id, room);
+    });
+  });
+});
+
+// API Routes
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'OK', message: 'Sui Poker Backend is running' });
+});
+
+app.get('/api/rooms', (req, res) => {
+  const rooms = Array.from(gameRooms.values()).filter(room => room.isActive);
+  res.json({ rooms });
+});
+
+// Start server with port validation
+async function startServer() {
+  try {
+    // Ensure the port is available before starting
+    await ensurePortAvailable(PORT, 'Sui Poker Backend');
+    
+    server.listen(PORT, () => {
+      console.log(`\n🚀 Sui Poker Backend successfully started!`);
+      console.log(`📡 Server running on: http://localhost:${PORT}`);
+      console.log(`📊 Database: ${dbPath}`);
+      console.log(`🌐 CORS enabled for: ${process.env.CORS_ORIGIN || "http://localhost:3000"}`);
+      console.log(`🎮 Ready to accept poker games!\n`);
+    });
+  } catch (error) {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+  }
+}
+
+// Start the server
+startServer();
+
+// Graceful shutdown
+process.on('SIGINT', () => {
+  console.log('\n📴 Shutting down server...');
+  db.close((err) => {
+    if (err) {
+      console.error('Error closing database:', err);
+    } else {
+      console.log('Database connection closed.');
+    }
+    process.exit(0);
+  });
+});
